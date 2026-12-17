@@ -1701,3 +1701,48 @@ Khôi phục phần lớn bề mặt web API về stock Chrome:
 
 - Chưa test runtime trên Win7/8.1 thật (cần máy/VM Win7 để smoke test như §4.5). Chưa build lại installer NSIS `chrome-win7-setup.exe` (script `10-installer.sh` chỉ có ở máy build cũ); zip là payload tương đương để test thủ công.
 - Trạng thái cây src trong container: branch `win7-153.0.8010.37` HEAD `93c7305db9` (fixup 24; fixup 25/26 nằm trong submodule libc++/sqlite local commits). Đã `docker commit` container thành image `cromite-win7-built:153.0.8010.37` để giữ trạng thái build cho lần build sau.
+
+## 36. Build lại installer NSIS trên máy mới (2026-12-17)
+
+- Payload: `cromite-build-work/artifacts/chrome-win/` giải nén từ `chrome-win7.zip` (§35), đã đóng gói lại **không kèm `*.pak.info`** (248 file thay vì 468; zip mới 195,372,105 B, md5 `b9dc3d334d51ac56cfcdd280874efabf` — thay cho md5 ở §35; loại `.pak.info` cho gọn đúng tinh thần FILES.cfg, runtime không cần).
+- Build bằng makensis trong container `ubuntu:22.04` (apt `nsis`, không có trên host/container cromite-win7): `makensis -DPRODUCT_VERSION=153.0.8010.37 -DSTAGE_DIR=/out/chrome-win -DOUT_FILE=/out/chrome-win7-setup.exe -DESTIMATED_SIZE_KB=247536 chrome-win7.nsi` (chạy trong thư mục `installer/` để lấy `chrome.ico`).
+- Kiểm chứng `7z l`: 251 entries (248 payload + 3 `$PLUGINSDIR` của NSIS) gồm `chrome.dll`, `locales/vi.pak`; `uninstall.exe` do `WriteUninstaller` sinh lúc cài; payload logic 441,044,589 B nén còn 137,311,061 B (31.1%, LZMA dict 64MB như §12).
+
+| File | md5 | Kích thước |
+|---|---|---|
+| `chrome-win7-setup.exe` | `b57cfffae9f75cc04e5c90611485c040` | 137,480,537 B |
+| `chrome-win7.zip` (đóng lại, không `.pak.info`) | `b9dc3d334d51ac56cfcdd280874efabf` | 195,372,105 B |
+
+- Trạng thái: chờ user cài thử trên Win7/8.1 thật (UAC Yes → `C:\Program Files\Cromite` → shortcut → gỡ qua Control Panel; `/S` = silent) như §12, vì môi trường Linux không chạy thử được installer.
+
+## 37. Fixup 27: tat GPU rasterization tren Win7 - SVG icon khong render (2026-12-17)
+
+- Trieu chung (user test Win7 that): icon SVG inline tren web (octicon svg/path fill=currentColor o github.com/toidicakhia/morphe-app-patches/releases) khong render, text/anh van binh thuong.
+- Da loai tru: loi nap dwrite.dll/DWriteCore.dll kieu issue upstream REWORK #74/#64 - cay hien tai da dung LoadLibraryW trong third_party/skia/src/utils/win/SkDWrite.cpp.
+- Nguyen nhan khop trieu chung: GPU tile rasterization ve filled-path qua Ganesh tren ANGLE; Win7/8.x ANGLE fallback D3D9 (IsANGLED3D9FallbackAllowed() forced true khi < WIN10 o ui/gl/gl_features.cc) -> path fill mat, glyph blit/anh texture van hien.
+- Fixup 27 (overrides/deps/fixups/27-disable-gpu-rasterization-on-win7.patch, commit src 12778085a2): GetGpuRasterizationFeatureStatus() (gpu/config/gpu_util.cc) tra kGpuFeatureStatusDisabled khi base::win::GetVersion() < WIN10 -> CPU rasterization; --enable-gpu-rasterization (kiem tra truoc) van thang. Danh doi: raster cham hon tren may cu.
+- Build lai incremental trong container cromite-win7 (build-win7.sh, BUILD_OK), dong goi lai zip (248 file, khong *.pak.info) + installer NSIS (ubuntu:22.04, makensis, LZMA 31.1% nhu muc 36).
+
+| File | md5 | Kich thuoc |
+|---|---|---|
+| chrome.dll (fixup 27) | 9a576d7a5d03afc8b20af61d9be0a1da | 307,144,192 B |
+| chrome-win7.zip | 31133a6e64886febf09ed6ec72b9505f | 195,372,405 B |
+| chrome-win7-setup.exe | 50c2994e9e90aa88ecbbce3cf949f9e1 | 137,494,275 B |
+
+- Trang thai: user da test tren Win 8.1 that (Intel HD Ironlake, ANGLE D3D9): toan bo SVG local (inline/path/currentColor/img/data-uri) + octicon nguyen van trich tu GitHub + trang releases that (sidebar, meta, Assets) deu render dung. Luu y: blocklist #122 van da tat GPU tile rasterization tren GPU nay nen fixup 27 gan nhu no-op o day; fixup giu nguyen lam lop bao hiem cho may pre-Win10 khac khong nam trong blocklist. Neu van mat SVG -> duong CPU raster cung vo, can lay chrome://gpu + thu --disable-gpu / --use-angle=swiftshader de khoanh tiep. Test nhanh khong can ban build moi: ban cu chay voi --disable-gpu-rasterization phai cho ket qua tuong duong fixup 27.
+
+## 38. Fixup 28: emoji unicode trang tren Win7/8.1 - fallback Segoe UI Symbol (2026-12-17)
+
+- Trieu chung: emoji dang text unicode trong web content trong trang (o test: chuoi emoji tho, markup g-emoji kieu GitHub reactions, canvas fillText) nhung PNG <img> (ke ca emoji PNG tu CDN GitHub) va canvas/CSS path deu dung. Chay --disable-direct-write thi emoji hien dang don sac.
+- Nguyen nhan: Segoe UI Emoji la font bitmap mau CBDT; Skia DW scaler lay strike qua IDWriteFontFace4::GetGlyphImageFormats (chi co tren Windows 10+). Tren Win7/8.1 generatePngMetrics bail -> glyph roi xuong outline (rong voi CBDT) -> khoang trang co advance, khong phai tofu hop.
+- Fixup 28 (overrides/deps/fixups/28-emoji-fallback-symbol-pre-win10.patch, commit src 6cc6b5d8fa): AvailableColorEmojiFont() trong third_party/blink/renderer/platform/fonts/win/font_fallback_win.cc uu tien Segoe UI Symbol khi GetVersion() < WIN10. Win10+ giu nguyen font mau.
+- Danh doi: emoji pre-Win10 thanh don sac; emoji moi hon vung phu cua Segoe UI Symbol (Unicode cua Win8.1) van co the trang. Trich thang CBDT trong Skia DW scaler la huong dung hon ve sau neu can.
+- Build lai incremental (BUILD_OK 8 steps), dong goi lai zip 248 file + installer NSIS (LZMA) nhu fixup 27.
+
+| File | md5 | Kich thuoc |
+|---|---|---|
+| chrome.dll (fixup 28) | 976b3ef72a003785126c54dd8f9ce276 | 307,144,704 B |
+| chrome-win7.zip | 45931d939996ba72f99362e00fdb1953 | 195,371,896 B |
+| chrome-win7-setup.exe | 67933b28a66368babc04bd3ab5771a6e | 137,491,166 B |
+
+- Trang thai: cho user test lai emojitest.html/emojitest2.html va muc Reactions tren GitHub bang ban moi (khong can flag). Ky vong: emoji hien dang don sac Segoe UI Symbol nhu anh test --disable-direct-write truoc day.
