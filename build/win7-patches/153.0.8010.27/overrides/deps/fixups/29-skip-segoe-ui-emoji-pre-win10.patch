@@ -1,0 +1,33 @@
+diff --git a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
+index 9944bf3ba4..48e4570921 100644
+--- a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
++++ b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
+@@ -36,9 +36,11 @@
+ #include "base/check_op.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/notreached.h"
++#include "base/strings/string_util.h"
+ #include "base/strings/string_view_util.h"
+ #include "base/timer/elapsed_timer.h"
+ #include "build/build_config.h"
++#include "base/win/windows_version.h"
+ #include "skia/ext/font_utils.h"
+ #include "third_party/blink/public/platform/linux/web_sandbox_support.h"
+ #include "third_party/blink/public/platform/platform.h"
+@@ -331,6 +333,16 @@ sk_sp<SkTypeface> FontCache::CreateTypeface(
+     if (sideloaded_font != sideloaded_fonts_->end())
+       return sideloaded_font->value;
+   }
++  // [WIN7] Segoe UI Emoji is a CBDT bitmap color font; Skia extracts its
++  // strikes via IDWriteFontFace4 (Windows 10+ only), so on Windows 7/8.x
++  // its glyphs render blank. Pages commonly list "Segoe UI Emoji" in
++  // their font stack ahead of the per-character emoji fallback, so make
++  // the family look absent here and let fallback pick Segoe UI Symbol
++  // (see fixup 28 in font_fallback_win.cc).
++  if (base::win::GetVersion() < base::win::Version::WIN10 &&
++      base::EqualsCaseInsensitiveASCII(name, "Segoe UI Emoji")) {
++    return nullptr;
++  }
+ #endif
+ 
+   if(!useDirectWrite()) {
