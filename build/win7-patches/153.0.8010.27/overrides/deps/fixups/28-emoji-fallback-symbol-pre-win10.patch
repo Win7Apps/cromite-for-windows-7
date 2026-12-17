@@ -1,0 +1,29 @@
+diff --git a/third_party/blink/renderer/platform/fonts/win/font_fallback_win.cc b/third_party/blink/renderer/platform/fonts/win/font_fallback_win.cc
+index 0671958a5c..bfaf912ee1 100644
+--- a/third_party/blink/renderer/platform/fonts/win/font_fallback_win.cc
++++ b/third_party/blink/renderer/platform/fonts/win/font_fallback_win.cc
+@@ -37,6 +37,7 @@
+ 
+ #include "base/check_op.h"
+ #include "base/no_destructor.h"
++#include "base/win/windows_version.h"
+ #include "third_party/blink/renderer/platform/fonts/font_cache.h"
+ #include "third_party/blink/renderer/platform/fonts/font_fallback_priority.h"
+ #include "third_party/blink/renderer/platform/text/icu_error.h"
+@@ -337,6 +338,16 @@ UScriptCode GetScript(int ucs4) {
+ }
+ 
+ const char* AvailableColorEmojiFont(const SkFontMgr& font_manager) {
++  // [WIN7] Segoe UI Emoji is a CBDT bitmap color font. Skia extracts its
++  // strikes via IDWriteFontFace4::GetGlyphImageFormats, which only exists
++  // on Windows 10+. On Windows 7/8.x the glyphs therefore come out blank
++  // (empty outlines). Fall back to the monochrome Segoe UI Symbol glyphs,
++  // which DirectWrite can render as outlines, instead.
++  if (base::win::GetVersion() < base::win::Version::WIN10) {
++    static const char* const kMonoEmojiFonts[] = {"Segoe UI Symbol",
++                                                  "Segoe UI Emoji"};
++    return FirstAvailableFont(kMonoEmojiFonts, font_manager);
++  }
+   static const char* const kEmojiFonts[] = {"Segoe UI Emoji",
+                                             "Segoe UI Symbol"};
+   static const char* emoji_font = nullptr;

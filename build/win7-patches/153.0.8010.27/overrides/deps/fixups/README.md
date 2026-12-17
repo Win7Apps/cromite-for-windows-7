@@ -417,3 +417,24 @@ level).
   (checked above).
 - Trade-off: slower raster on old hardware; accepted for correct SVG.
   Canvas OOP rasterization is a separate feature and unaffected.
+
+### `28-emoji-fallback-symbol-pre-win10.patch` contents
+
+- Symptom (Win7/8.1): unicode emoji render as blank space in web content
+  (e.g. GitHub reaction glyphs inside `<g-emoji>`), while PNG images,
+  canvas CSS shapes and normal text are fine. `--disable-direct-write`
+  makes emoji appear as monochrome glyphs.
+- Cause: Segoe UI Emoji is a CBDT bitmap color font. Skia's DirectWrite
+  scaler extracts CBDT strikes through
+  `IDWriteFontFace4::GetGlyphImageFormats`, which only exists on
+  Windows 10+. On Windows 7/8.x `generatePngMetrics` bails out and the
+  glyph falls back to outline rendering, which is empty for CBDT.
+- Fix: `AvailableColorEmojiFont()` in
+  `third_party/blink/renderer/platform/fonts/win/font_fallback_win.cc`
+  prefers Segoe UI Symbol on Windows < 10. Symbol ships monochrome
+  outline glyphs for the common emoji/symbol ranges, so DirectWrite
+  renders them normally. Windows 10+ keeps the color font.
+- Trade-off: pre-Win10 emoji lose color (monochrome), and emoji newer
+  than Segoe UI Symbol's coverage still show blank. Correct CBDT
+  extraction for pre-Win10 would mean parsing eblc/CBDT strikes inside
+  Skia's DW scaler; not done here.
