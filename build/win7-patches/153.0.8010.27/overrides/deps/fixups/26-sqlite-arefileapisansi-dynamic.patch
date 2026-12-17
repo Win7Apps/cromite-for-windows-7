@@ -1,0 +1,92 @@
+diff --git a/third_party/sqlite/src/amalgamation/sqlite3.c b/third_party/sqlite/src/amalgamation/sqlite3.c
+index 221bd96..467b0bf 100644
+--- a/third_party/sqlite/src/amalgamation/sqlite3.c
++++ b/third_party/sqlite/src/amalgamation/sqlite3.c
+@@ -49283,14 +49283,10 @@ static struct win_syscall {
+   sqlite3_syscall_ptr pCurrent; /* Current value of the system call */
+   sqlite3_syscall_ptr pDefault; /* Default value */
+ } aSyscall[] = {
+-#if !SQLITE_OS_WINCE
+-  { "AreFileApisANSI",         (SYSCALL)AreFileApisANSI,         0 },
+-#else
+   { "AreFileApisANSI",         (SYSCALL)0,                       0 },
+-#endif
+ 
+ #ifndef osAreFileApisANSI
+-#define osAreFileApisANSI ((BOOL(WINAPI*)(VOID))aSyscall[0].pCurrent)
++#define osAreFileApisANSI osAreFileApisANSI_impl
+ #endif
+ 
+ #if SQLITE_OS_WINCE && defined(SQLITE_WIN32_HAS_WIDE)
+@@ -50526,6 +50522,22 @@ static char *winUnicodeToMbcs(LPCWSTR zWideText, int useAnsi){
+ **
+ ** Space to hold the returned string is obtained from sqlite3_malloc().
+ */
++#if !SQLITE_OS_WINCE
++/* AreFileApisANSI is Windows 10+; resolve dynamically so the SQLite
++** shim can load on Windows 7, where ANSI file APIs never exist. */
++static BOOL osAreFileApisANSI_impl(void){
++  if( aSyscall[0].pCurrent==0 ){
++    HMODULE hMod = GetModuleHandleW(L"kernel32.dll");
++    if( hMod ){
++      aSyscall[0].pCurrent =
++          (sqlite3_syscall_ptr)GetProcAddress(hMod, "AreFileApisANSI");
++    }
++    if( aSyscall[0].pCurrent==0 ) return FALSE;
++  }
++  return ((BOOL(WINAPI*)(VOID))aSyscall[0].pCurrent)();
++}
++#endif
++
+ static char *winMbcsToUtf8(const char *zText, int useAnsi){
+   char *zTextUtf8;
+   LPWSTR zTmpWide;
+diff --git a/third_party/sqlite/src/src/os_win.c b/third_party/sqlite/src/src/os_win.c
+index ba64512..c9bd142 100644
+--- a/third_party/sqlite/src/src/os_win.c
++++ b/third_party/sqlite/src/src/os_win.c
+@@ -502,19 +502,16 @@ static LONG SQLITE_WIN32_VOLATILE sqlite3_os_type = 0;
+ ** testing and sandboxing.  The following array holds the names and pointers
+ ** to all overrideable system calls.
+ */
++static BOOL osAreFileApisANSI_impl(void);
+ static struct win_syscall {
+   const char *zName;            /* Name of the system call */
+   sqlite3_syscall_ptr pCurrent; /* Current value of the system call */
+   sqlite3_syscall_ptr pDefault; /* Default value */
+ } aSyscall[] = {
+-#if !SQLITE_OS_WINCE
+-  { "AreFileApisANSI",         (SYSCALL)AreFileApisANSI,         0 },
+-#else
+   { "AreFileApisANSI",         (SYSCALL)0,                       0 },
+-#endif
+ 
+ #ifndef osAreFileApisANSI
+-#define osAreFileApisANSI ((BOOL(WINAPI*)(VOID))aSyscall[0].pCurrent)
++#define osAreFileApisANSI osAreFileApisANSI_impl
+ #endif
+ 
+ #if SQLITE_OS_WINCE && defined(SQLITE_WIN32_HAS_WIDE)
+@@ -3994,6 +3991,22 @@ struct winShmNode {
+   u8 nextShmId;              /* Next available winShm.id value */
+ #endif
+ };
++#if !SQLITE_OS_WINCE
++/* AreFileApisANSI is Windows 10+; resolve dynamically so the SQLite
++** shim can load on Windows 7, where ANSI file APIs never exist. */
++static BOOL osAreFileApisANSI_impl(void){
++  if( aSyscall[0].pCurrent==0 ){
++    HMODULE hMod = GetModuleHandleW(L"kernel32.dll");
++    if( hMod ){
++      aSyscall[0].pCurrent =
++          (sqlite3_syscall_ptr)GetProcAddress(hMod, "AreFileApisANSI");
++    }
++    if( aSyscall[0].pCurrent==0 ) return FALSE;
++  }
++  return ((BOOL(WINAPI*)(VOID))aSyscall[0].pCurrent)();
++}
++#endif
++
+ 
+ /*
+ ** A global array of all winShmNode objects.

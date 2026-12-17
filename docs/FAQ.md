@@ -13,7 +13,7 @@ No.
 
 Yes, but if you were to find connections to cloud-based services please report them via the issue tracker.
 
-Cromite uses [Internal firewall patch](https://github.com/uazo/cromite/blob/master/build/patches/Internal-firewall.patch) to disable unwanted connections and [ungoogled-chromium: no special hosts/domains](https://github.com/uazo/cromite/blob/master/build/patches/ungoogled-chromium-no-special-hosts-domains.patch) for the removal of all code that uses pointers to Google servers.
+Cromite uses [Internal firewall patch](https://github.com/uazo/cromite/blob/master/build/patches/Internal-firewall.patch) to disable unwanted connections and [ungoogled-chromium: no special hosts/domains](https://github.com/uazo/cromite/blob/master/build/patches/Ungoogled-Chromium-no-special-hosts-domains.patch) for the removal of all code that uses pointers to Google servers.
 
 Please note that the patch is called ungoogled-chromium but has nothing to do with the project of the same name.
 

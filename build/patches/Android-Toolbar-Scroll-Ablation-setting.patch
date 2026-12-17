@@ -4,7 +4,7 @@ Subject: Android Toolbar Scroll Ablation setting
 
 Adds a setting for blocking the toolbar hiding
 
-need: Add-cromite-flags-support.patch
+need: Add-Cromite-flags-support.patch
 License: GPL-2.0-or-later - https://spdx.org/licenses/GPL-2.0-or-later.html
 ---
  ...rowserStateBrowserControlsVisibilityDelegate.java |  4 +++-

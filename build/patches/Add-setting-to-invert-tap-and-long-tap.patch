@@ -5,7 +5,7 @@ Subject: Add setting to invert tap and long tap
 Reverses single tap to long tap in android for accessibility reasons.
 The feature can be activated from the accessibility settings.
 
-Need: bromite-build-utils.patch
+Need: Bromite-build-utils.patch
 License: GPL-2.0-or-later - https://spdx.org/licenses/GPL-2.0-or-later.html
 ---
  .../AwContextMenuItemDelegate.java            |  4 +++

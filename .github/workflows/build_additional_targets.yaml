@@ -190,7 +190,7 @@ jobs:
           cd $WORKSPACE/chromium/src
 
           # checkout chromium commit
-          LAST_PATCH=$(git log --all --grep='Fix-chromium-vanilla.patch' --format="%H")
+          LAST_PATCH=$(git log --all --grep='Fix-Chromium-vanilla-startup-crashes.patch' --format="%H")
           git checkout $LAST_PATCH
 
       - name: Build Chromium Vanilla Android x64

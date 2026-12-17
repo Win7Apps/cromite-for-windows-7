@@ -316,7 +316,7 @@ at the network level"** (chuỗi `IDS_UNSUPPORTED_AES_HARDWARE`, `chrome/app/gen
 
 ### Nguồn & cơ chế
 
-1. Infobar đến từ patch cromite `build/patches/Warning-message-for-unsupported-hardware-aes.patch`
+1. Infobar đến từ patch cromite `build/patches/Warning-message-for-unsupported-hardware-AES.patch`
    (uazo 2023-03-24): feature `kNoAESHardwareMessage` **default ENABLED**
    (`cromite_flags/content/public/common/content_features_cc/Warning-message-for-unsupported-hardware-aes.inc`).
 2. `chrome/app/chrome_main_delegate.cc:1174` append `switches::kNoAESHardware` khi
@@ -628,7 +628,7 @@ nhưng fork này chủ đích hỗ trợ các OS đó nên thông báo là nhi�
 
 ### Nguyên nhân gốc (cromite, không liên quan win7)
 
-1. Patch cromite `build/patches/Enable-platform-aac-audio-and-h264-video.patch` + hai GN args
+1. Patch cromite `build/patches/Enable-platform-AAC-audio-and-h264-video.patch` + hai GN args
    `enable_platform_aac_audio = true`, `enable_platform_h264_video = true` (bản win7 đang build —
    mục đích upstream là dùng thư viện hệ thống thay ffmpeg vì licence). Hai flag được dịch thành
    buildflag `ENABLE_PLATFORM_AAC_AUDIO`/`ENABLE_PLATFORM_H264_VIDEO` và **tắt hẳn decoder mềm ffmpeg**
@@ -1640,3 +1640,64 @@ Khôi phục phần lớn bề mặt web API về stock Chrome:
 
 - `artifacts/final/` đã refresh.
 - Trạng thái: đã build + đóng gói; chờ user test trên mạng bị DPI.
+
+## 34. Tổ chức lại patches — rename Cromite + Win7 (2026-12-15)
+
+### Cromite (`build/patches/`, 328 patch)
+- Áp convention đa số của upstream: hoa chữ đầu + tên riêng/acronym
+  (`API`, `URL`, `WebRTC`, `JavaScript`...), phần còn lại thường; prefix
+  `Windows-`/`Temporary-` thay cho `WIN-`/`Temp-`/`TEMP-`.
+- 81 file rename: sửa case/token lệch chuẩn (21 file thường chữ đầu,
+  `eyeo-*`, `ungoogled-chromium-*`, `_` trong tên...) và các tên mơ hồ:
+  `autofill-miscellaneous` → `Disable-autofill-by-default`,
+  `kill-Vision/Auth/Location` → `Disable-Google-Vision-...` /
+  `Disable-Google-Account-Manager-auth` /
+  `Disable-GMS-Core-location-fall-back-to-system`,
+  `Add-search-engine` → `Add-Google-English-and-DuckDuckGo-Lite-search-engines`,
+  `Fix-chromium-vanilla` → `Fix-Chromium-vanilla-startup-crashes`, sửa typo
+  `Disable-Feeback-Collector` → `Disable-Feedback-Collector` (cả `Subject:`).
+- Nội dung patch không đổi (trừ dòng Subject typo); thứ tự apply giữ nguyên
+  trong `cromite_patches_list.txt`. Đã cập nhật link trong `docs/FAQ.md`,
+  grep trong `build_additional_targets.yaml`, và regenerate `docs/PATCHES.md`
+  (kèm entry Deepen-ClientHello còn thiếu). Convention ghi ở
+  `build/patches/README.md`.
+
+### Win7 (`build/win7-patches/153.0.8010.27/`, 335 entry)
+- Rename `<upstream-hash>.diff` → `<NNN>-<subject-slug>.diff` (NNN = thứ tự
+  apply trong `win7_patches_list.txt`), `commit_message_<hash>.txt` →
+  `<stem>.commit.txt`, `overrides/skip/<hash>` → `overrides/skip/<stem>`,
+  override `.patch` tương tự. `commit_hashes.txt` giữ nguyên (gốc upstream).
+- Bảng đối chiếu hash ↔ tên mới: `INDEX.md` / `INDEX.tsv` cùng thư mục.
+- **04b ở máy build phải sửa**: đọc entry trong `win7_patches_list.txt` như
+  tên file literal và tra `skip`/`override`/`commit.txt` theo `<stem>`,
+  thay vì tự ghép `<hash>.diff` (xem README trong thư mục patchset).
+  Chưa sửa ở đây vì script nằm ngoài repo này.
+
+## 35. Build Win7 bằng Docker trên máy mới + fixup 24-26 (2026-12-17)
+
+### Environment (máy mới, chưa có cây build)
+- Máy này không có `~/cromite-build` / chromium src như máy cũ; dựng lại bằng Docker theo đúng pipeline upstream: pull `uazo/chromium:153.0.8010.37`, mount repo hiện tại (bản đã rename + fixup) vào container `cromite-win7` tại `~/working_dir/cromite`, `out/win64` + `win_sdk` mount từ host (`/tank/tdck/github/cromite-build-work/`).
+- Script tái lập ở host `cromite-build-work/`: `apply-cromite.sh` (rollup submodule + `git am` 328 patch), `04b-win7.py` (3 phase theo tên stem mới + INDEX, skip/override/fixups), `prep-build.sh` (vpython/PGO win64/clang/rc/V8 builtins PGO), `build-win7.sh` (gn win64 + `treat_warnings_as_errors=false` + siso `--offline`). Container restart sau reboot: `docker start cromite-win7`.
+- Win SDK: tải bằng vsdownload (msvc-wine) trong container `cromite/win-sdk:26100` (host thiếu `msiextract`): SDK **28000** thật là bắt buộc (Chromium 153 hardcode `SDK_VERSION=10.0.28000.0`; SDK 26100 fail ở `FILE_INFO_BY_HANDLE_CLASS`/`NTDDI_WIN11_BR` trong DXC). VC dùng **14.44.35207** (symlink sang cây 26100): VC 14.50/14.52 làm fail C++ modules build (`corecrt_wctype.h` trong `module.pcm`, kèm modulemap stale khi đổi toolchain — phải xoá `out/gen/build/modules` + `gen/build/toolchain` khi đổi SDK/VC). `gen-setenv.py` phải chạy lại mỗi khi đổi version dir (glob `[1-9]*` chọn bừa trong nhiều version).
+- Case-sensitive FS: tạo symlink lower-case + symlink đúng spelling `#include`/`.lib` cho toàn bộ SDK Headers/Libs và VC include (`fixcase.py` trong build-work; ~2000 symlink). Thiếu là fail từng file một (`unknwn.h`, `DriverSpecs.h`, `SpecStrings.h`, `Cfgmgr32.lib`...). `HostX64` -> `Hostx64` symlink cho `cl.exe`. DIA SDK symlink từ cây 26100 (dxil/dia2.h).
+
+### Apply Win7 (04b mới)
+- Phase 1 (B = worktree vanilla 153.0.8010.27): 286 entry thường + 49 skip; entry 287 (override base27) conflict 2 file `.grd` — giữ text `Windows 7 or higher` (thay vì Vista/XP của patch gốc), như §9.2.
+- Phase 2: delta 1.45MB `--3way` vào cây Cromite; ngoài 5 conflict quen thuộc (§8, đã resolve giữ hành vi Cromite + cân bằng `#endif` ở renderer), 2 file phải xử lý tay: xoá `chrome/app/etw_events/chrome_events_win.rc` (delta xoá, `--3way` fail do blob lệch) và copy `chrome/test/enterprise/e2e/infra/installer_data` từ B. Commit phase2 `b0722939d2`.
+- Phase 3: 30 commit deps stageable + fixups 10-23 áp sạch. HEAD sau phase3 `58af51b7b4`.
+
+### Fixup mới từ import scan (assistant phát hiện sau build đầu)
+- Build đầu (VC 14.44) link thành công nhưng `chrome.dll` còn import tĩnh 2 API >Win7: `GetSystemTimePreciseAsFileTime` (Win8) từ Rust std qua moxcms `ColorDateTime::now()`, và `AreFileApisANSI` (Win10) từ libc++ (`filesystem/path.cpp`, `locale_win32.cpp`) + SQLite shim (`os_win.c`/`amalgamation/sqlite3.c` syscall table). Cả hai đều làm fail load `chrome.dll` trên Win7 (`STATUS_ENTRYPOINT_NOT_FOUND`) dù không code Chromium nào gọi trực tiếp.
+- Fixup `24` (moxcms): Windows dùng fixed-duration fallback như wasm32. Fixup `25` (libc++) + `26` (SQLite, cả `os_win.c` lẫn amalgamation): resolve `AreFileApisANSI` bằng `GetProcAddress`, fallback `FALSE`.
+- Sau fixup 24-26 + rebuild: import scan (`llvm-objdump -p`) trên `chrome.exe/chrome.dll/libGLESv2.dll/libEGL.dll/chrome_elf.dll` sạch với danh sách cấm Win8+ (`WaitOnAddress`, `ProcessPrng`, `CreateFile2/3`, `GetSystemTimePreciseAsFileTime`, `GetDpiFor*`, `AreFileApisANSI`, `SetFileInformationByHandle`, `FlushProcessWriteBuffers`, `FlsGetValue2`).
+
+### Artifacts (2026-12-17)
+| File | md5 | Kích thước |
+|---|---|---|
+| `chrome.exe` | `140fa6fd7e5df9bacf774e4ae0c147bf` | 4,083,712 B |
+| `chrome.dll` | `8dd68a2f0047727eb17570de273e0a5f` | 307,144,192 B |
+| `chrome_elf.dll` | `c777e6117f0cd977a8a35361ee2cc631` | 2,780,160 B |
+| `chrome-win7.zip` (`cromite-build-work/artifacts/`, 468 file, `d3dcompiler_47.dll` = SDK 26100) | `d14b7e759b7f525053914e8c40b9dc3b` | 204,069,659 B |
+
+- Chưa test runtime trên Win7/8.1 thật (cần máy/VM Win7 để smoke test như §4.5). Chưa build lại installer NSIS `chrome-win7-setup.exe` (script `10-installer.sh` chỉ có ở máy build cũ); zip là payload tương đương để test thủ công.
+- Trạng thái cây src trong container: branch `win7-153.0.8010.37` HEAD `93c7305db9` (fixup 24; fixup 25/26 nằm trong submodule libc++/sqlite local commits). Đã `docker commit` container thành image `cromite-win7-built:153.0.8010.37` để giữ trạng thái build cho lần build sau.

@@ -9,7 +9,7 @@ See BromiteCustomContentSetting_README.md for more information.
 
 Original License: GPL-2.0-or-later - https://spdx.org/licenses/GPL-2.0-or-later.html
 License: GPL-3.0-only - https://spdx.org/licenses/GPL-3.0-only.html
-Require: bromite-build-utils.patch
+Require: Bromite-build-utils.patch
 ---
  .../ChromeSiteSettingsDelegate.java           |  17 +-
  ...page_specific_content_settings_delegate.cc |   2 +-

@@ -1,0 +1,31 @@
+diff --git a/third_party/rust/chromium_crates_io/vendor/moxcms-v0_8/src/dat.rs b/third_party/rust/chromium_crates_io/vendor/moxcms-v0_8/src/dat.rs
+index 63165c30d7..9399165b8f 100644
+--- a/third_party/rust/chromium_crates_io/vendor/moxcms-v0_8/src/dat.rs
++++ b/third_party/rust/chromium_crates_io/vendor/moxcms-v0_8/src/dat.rs
+@@ -28,7 +28,7 @@
+  */
+ use crate::CmsError;
+ use crate::writer::write_u16_be;
+-#[cfg(not(target_arch = "wasm32"))]
++#[cfg(not(any(target_arch = "wasm32", windows)))]
+ use std::time::{SystemTime, UNIX_EPOCH};
+ 
+ #[repr(C)]
+@@ -100,14 +100,14 @@ impl ColorDateTime {
+ 
+     /// Creates a new `ColorDateTime` from the current system time (UTC)
+     pub fn now() -> Self {
+-        #[cfg(not(target_arch = "wasm32"))]
++        #[cfg(not(any(target_arch = "wasm32", windows)))]
+         let now = match SystemTime::now().duration_since(UNIX_EPOCH) {
+             Ok(v) => v,
+             Err(_) => return Self::default(),
+         };
+-        #[cfg(target_arch = "wasm32")]
++        #[cfg(any(target_arch = "wasm32", windows))]
+         use std::time::Duration;
+-        #[cfg(target_arch = "wasm32")]
++        #[cfg(any(target_arch = "wasm32", windows))]
+         let now = Duration::new(365 * 60 * 60 * 24 * 30, 0);
+         let mut days = (now.as_secs() / 86_400) as i64;
+         let secs_of_day = (now.as_secs() % 86_400) as i64;

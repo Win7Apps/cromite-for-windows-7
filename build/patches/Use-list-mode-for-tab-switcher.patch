@@ -4,7 +4,7 @@ Subject: Use list mode for tab switcher
 
 Added a setting for the option
 
-need: Add-cromite-flags-support.patch
+need: Add-Cromite-flags-support.patch
 License: GPL-2.0-or-later - https://spdx.org/licenses/GPL-2.0-or-later.html
 ---
  chrome/android/features/tab_ui/BUILD.gn       |   4 +

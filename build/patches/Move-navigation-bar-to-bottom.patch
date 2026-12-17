@@ -9,7 +9,7 @@ The bottom bar will also be colored as the navigation bar to make the interface
 more pleasant and fixes upstream bug 1285311.
 Support for tablet mode is also included.
 
-Need: bromite-build-utils.patch
+Need: Bromite-build-utils.patch
 Original License: GPL-2.0-or-later - https://spdx.org/licenses/GPL-2.0-or-later.html
 License: GPL-3.0-only - https://spdx.org/licenses/GPL-3.0-only.html
 ---

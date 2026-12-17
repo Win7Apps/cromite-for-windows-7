@@ -41,6 +41,9 @@ TLS behaviour (see below).
 | `21-cloudflare-profile.patch` | content settings, client hints, UA-CH, speech, DNT/GPC, WebGL/WebRTC, TLS (13 files) | Second Cloudflare compatibility layer: restore stock Chrome client hints/high-entropy UA data, WebGL/WebRTC defaults, speech synthesis voices, DNT/GPC off, stock TLS (no ClientHello fragmentation/resumption disable), and a Win7->Win10 `platformVersion` spoof to match the frozen UA. See below. |
 | `22-clear-drag-state-on-start-failure.patch` | `content/browser/web_contents` (2 files) | Backport the M153.0.8010.42 fix for the drag-state leak that left WebContents input permanently unresponsive after a mouse text-drag selection (upstream CL 8356989). See below. |
 | `23-enable-clienthello-fragmentation.patch` | `cromite_flags` (1 file) | Re-enable cromite's ClientHello Segmentation by default (500-byte TLS records) for DPI/censorship evasion, undoing the fixup-21 override. Can be disabled from `chrome://flags/#clienthello-fragmentation`. See below. |
+| `24-moxcms-datetime-no-precise-systemtime.patch` | `third_party/rust/chromium_crates_io/vendor/moxcms-v0_8` (1 file) | Stop moxcms `ColorDateTime::now()` from calling Rust `SystemTime::now()` on Windows (its std implementation statically imports `GetSystemTimePreciseAsFileTime`, Win8+, into `chrome.dll`); Windows uses the same fixed-duration fallback as wasm32. See below. |
+| `25-libcxx-arefileapisansi-dynamic.patch` | `third_party/libc++/src` (submodule, 2 files) | Resolve `AreFileApisANSI` (Windows 10+) dynamically in libc++ (`filesystem/path.cpp`, `support/win32/locale_win32.cpp`) instead of a direct call, with a `FALSE` fallback, so `chrome.dll` loads on Windows 7. See below. |
+| `26-sqlite-arefileapisansi-dynamic.patch` | `third_party/sqlite/src` (submodule, 2 files) | Resolve `AreFileApisANSI` dynamically in SQLite's win32 syscall table (`src/os_win.c` and the built `amalgamation/sqlite3.c`) instead of a direct import via the statically initialized `aSyscall` entry, with a `FALSE` fallback, so `chrome.dll` loads on Windows 7. See below. |
 
 ### `13-tls-aes-hw-preference.patch` contents
 
@@ -353,3 +356,47 @@ level).
   `--enable-logging=stderr --v=1` and check for
   `enable_client_hello_fragmentation` in the net log; the page must load
   while the same URL fails on the same network with fragmentation disabled.
+
+### `24-moxcms-datetime-no-precise-systemtime.patch` contents
+
+- The single direct import of `GetSystemTimePreciseAsFileTime` (Windows 8+)
+  in `chrome.dll` came from Rust std: vendored moxcms
+  `ColorDateTime::now()` calls `SystemTime::now()`, whose Windows
+  implementation calls the Win8 API directly. On Windows 7 the loader would
+  fail `chrome.dll` with `STATUS_ENTRYPOINT_NOT_FOUND` even though no
+  Chromium code calls the API — moxcms only uses it for the ICC profile
+  `creation_date_time` tag (`writer.rs`).
+- Fix: on Windows, `ColorDateTime::now()` takes the same fixed-duration
+  fallback (`Duration::new(365 * 60 * 60 * 24 * 30, 0)`, ~year 2000) that
+  the wasm32 target already uses; the `SystemTime` import is cfg-gated out
+  on Windows. The ICC creation-date tag is cosmetic, so a fixed date is
+  acceptable. Verified after rebuild: no
+  `GetSystemTimePreciseAsFileTime` import remains in `chrome.dll`.
+
+### `25-libcxx-arefileapisansi-dynamic.patch` contents
+
+- libc++ calls `::AreFileApisANSI()` (Windows 10+) directly in
+  `filesystem/path.cpp` (`__wide_to_char`/`__char_to_wide` codepage choice)
+  and `support/win32/locale_win32.cpp` (`__get_locale_encoding`), which put
+  a direct `kernel32!AreFileApisANSI` import into `chrome.dll` and would
+  fail module load on Windows 7 with `STATUS_ENTRYPOINT_NOT_FOUND`.
+- Fix: a small `__are_file_apis_ansi()` helper in each file resolves the
+  export with `GetProcAddress` (same pattern as libc++'s own
+  `GetSystemTimePreciseAsFileTime` handling in `chrono.cpp`) and falls back
+  to `FALSE` — always correct on Windows 7, where ANSI file APIs do not
+  exist. `third_party/libc++/src` is a submodule; the patch is applied from
+  the src root like fixups 11/12 (worktree files only, no gitlink change).
+
+### `26-sqlite-arefileapisansi-dynamic.patch` contents
+
+- SQLite's win32 syscall table statically initialized its `AreFileApisANSI`
+  entry to the real function (`src/os_win.c` and the checked-in
+  `amalgamation/sqlite3.c` built from it, `aSyscall[0]`), which puts a
+  direct `kernel32!AreFileApisANSI` import (Windows 10+) into `chrome.dll`
+  via `sqlite3_shim.obj` and fails module load on Windows 7.
+- Fix: the table entry becomes `(SYSCALL)0` (as in the WinCE branch) and
+  `osAreFileApisANSI` becomes a small lazy resolver that looks the export
+  up with `GetProcAddress` on first use and returns `FALSE` when it is
+  unavailable — the correct Windows 7 semantics (ANSI file APIs never
+  enabled). `third_party/sqlite/src` is a submodule; applied from the src
+  root like fixups 11/12/25.
