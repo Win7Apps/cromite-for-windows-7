@@ -400,3 +400,20 @@ level).
   unavailable — the correct Windows 7 semantics (ANSI file APIs never
   enabled). `third_party/sqlite/src` is a submodule; applied from the src
   root like fixups 11/12/25.
+
+### `27-disable-gpu-rasterization-on-win7.patch` contents
+
+- Symptom (Win7): inline SVG icons on web pages (e.g. GitHub octicons,
+  `<svg><path fill="currentColor">`) render blank, while text and raster
+  images are fine.
+- Cause: GPU tile rasterization draws filled paths through Ganesh over
+  ANGLE. On Win7/8.x ANGLE commonly falls back to D3D9
+  (`gl::IsANGLED3D9FallbackAllowed()` is forced true pre-Win10), where
+  Ganesh filled-path draws do not come out; glyph-atlas text blits and
+  textured image quads use different paths and keep working.
+- Fix: `GetGpuRasterizationFeatureStatus()` in `gpu/config/gpu_util.cc`
+  returns `kGpuFeatureStatusDisabled` on Windows < 10, so tiles use CPU
+  rasterization. An explicit `--enable-gpu-rasterization` still wins
+  (checked above).
+- Trade-off: slower raster on old hardware; accepted for correct SVG.
+  Canvas OOP rasterization is a separate feature and unaffected.

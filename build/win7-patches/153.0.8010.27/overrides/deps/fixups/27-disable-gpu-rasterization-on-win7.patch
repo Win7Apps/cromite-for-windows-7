@@ -1,0 +1,32 @@
+diff --git a/gpu/config/gpu_util.cc b/gpu/config/gpu_util.cc
+index f464bf21f8..e566a2eac1 100644
+--- a/gpu/config/gpu_util.cc
++++ b/gpu/config/gpu_util.cc
+@@ -39,6 +39,9 @@
+ #include "base/strings/stringprintf.h"
+ #include "base/system/sys_info.h"
+ #include "base/trace_event/trace_event.h"
++#if BUILDFLAG(IS_WIN)
++#include "base/win/windows_version.h"
++#endif
+ #include "gpu/config/device_perf_info.h"
+ #include "gpu/config/gpu_blocklist.h"
+ #include "gpu/config/gpu_crash_keys.h"
+@@ -165,6 +168,17 @@ GpuFeatureStatus GetGpuRasterizationFeatureStatus(
+   else if (command_line.HasSwitch(switches::kEnableGpuRasterization))
+     return kGpuFeatureStatusEnabled;
+ 
++#if BUILDFLAG(IS_WIN)
++  // [WIN7] GPU tile rasterization draws filled paths through Ganesh over
++  // ANGLE (D3D9 fallback / D3D11 on Win7/8.x). On those backends filled-path
++  // draws (inline SVG icons) come out blank while text and images render
++  // fine. Use CPU rasterization on pre-Win10; --enable-gpu-rasterization
++  // above still wins.
++  if (base::win::GetVersion() < base::win::Version::WIN10) {
++    return kGpuFeatureStatusDisabled;
++  }
++#endif
++
+   // If swiftshader is being used, the blocklist should be ignored.
+   if (!use_swift_shader &&
+       blocklisted_features.count(GPU_FEATURE_TYPE_GPU_TILE_RASTERIZATION)) {
