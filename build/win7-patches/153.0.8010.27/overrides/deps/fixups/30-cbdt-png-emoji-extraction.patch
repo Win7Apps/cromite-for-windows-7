@@ -1,0 +1,299 @@
+diff --git a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
+index 48e4570921..c00104e9ab 100644
+--- a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
++++ b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
+@@ -333,16 +333,6 @@ sk_sp<SkTypeface> FontCache::CreateTypeface(
+     if (sideloaded_font != sideloaded_fonts_->end())
+       return sideloaded_font->value;
+   }
+-  // [WIN7] Segoe UI Emoji is a CBDT bitmap color font; Skia extracts its
+-  // strikes via IDWriteFontFace4 (Windows 10+ only), so on Windows 7/8.x
+-  // its glyphs render blank. Pages commonly list "Segoe UI Emoji" in
+-  // their font stack ahead of the per-character emoji fallback, so make
+-  // the family look absent here and let fallback pick Segoe UI Symbol
+-  // (see fixup 28 in font_fallback_win.cc).
+-  if (base::win::GetVersion() < base::win::Version::WIN10 &&
+-      base::EqualsCaseInsensitiveASCII(name, "Segoe UI Emoji")) {
+-    return nullptr;
+-  }
+ #endif
+ 
+   if(!useDirectWrite()) {
+diff --git a/third_party/blink/renderer/platform/fonts/win/font_fallback_win.cc b/third_party/blink/renderer/platform/fonts/win/font_fallback_win.cc
+index bfaf912ee1..8727e111ef 100644
+--- a/third_party/blink/renderer/platform/fonts/win/font_fallback_win.cc
++++ b/third_party/blink/renderer/platform/fonts/win/font_fallback_win.cc
+@@ -338,16 +338,6 @@ UScriptCode GetScript(int ucs4) {
+ }
+ 
+ const char* AvailableColorEmojiFont(const SkFontMgr& font_manager) {
+-  // [WIN7] Segoe UI Emoji is a CBDT bitmap color font. Skia extracts its
+-  // strikes via IDWriteFontFace4::GetGlyphImageFormats, which only exists
+-  // on Windows 10+. On Windows 7/8.x the glyphs therefore come out blank
+-  // (empty outlines). Fall back to the monochrome Segoe UI Symbol glyphs,
+-  // which DirectWrite can render as outlines, instead.
+-  if (base::win::GetVersion() < base::win::Version::WIN10) {
+-    static const char* const kMonoEmojiFonts[] = {"Segoe UI Symbol",
+-                                                  "Segoe UI Emoji"};
+-    return FirstAvailableFont(kMonoEmojiFonts, font_manager);
+-  }
+   static const char* const kEmojiFonts[] = {"Segoe UI Emoji",
+                                             "Segoe UI Symbol"};
+   static const char* emoji_font = nullptr;
+diff --git a/third_party/skia/src/ports/SkScalerContext_win_dw.cpp b/third_party/skia/src/ports/SkScalerContext_win_dw.cpp
+index d0d1b8f95d..bc46aa099f 100644
+--- a/third_party/skia/src/ports/SkScalerContext_win_dw.cpp
++++ b/third_party/skia/src/ports/SkScalerContext_win_dw.cpp
+@@ -1719,6 +1719,88 @@ static void ReleaseProc(const void* ptr, void* context) {
+ }
+ }
+ 
++
++// [WIN7] IDWriteFontFace4 (embedded color glyph images) only exists on
++// Windows 10+. On Windows 7/8.x, extract the PNG strike from the CBDT
++// table directly so CBDT color emoji (e.g. Segoe UI Emoji) still render.
++// Only CBDT format 17 (PNG) is supported; anything else falls back to the
++// previous (blank outline) behavior.
++struct CBDTImage {
++    sk_sp<SkData> data;
++    uint32_t pixelsPerEm = 0;
++};
++
++static bool GetCBDTImage(IDWriteFontFace* face, uint32_t glyphID, CBDTImage* out) {
++    AutoDWriteTable cbdt(face, SkSetFourByteTag('C', 'B', 'D', 'T'));
++    if (!cbdt.fExists || cbdt.fSize < 6) {
++        return false;
++    }
++    const uint8_t* base = cbdt.fData;
++    const uint32_t size = cbdt.fSize;
++    auto rd16 = [&](uint32_t off, uint16_t* v) {
++        if (off + 2 > size) return false;
++        *v = SkEndianSwap16(*reinterpret_cast<const uint16_t*>(base + off));
++        return true;
++    };
++    auto rd32 = [&](uint32_t off, uint32_t* v) {
++        if (off + 4 > size) return false;
++        *v = SkEndianSwap32(*reinterpret_cast<const uint32_t*>(base + off));
++        return true;
++    };
++    uint32_t version = 0;
++    uint16_t numStrikes = 0;
++    if (!rd32(0, &version) || version != 0x00010000 || !rd16(4, &numStrikes) ||
++        numStrikes == 0 || numStrikes > 64) {
++        return false;
++    }
++    // Pick the strike with the largest ppem.
++    uint32_t bestOffset = 0;
++    uint16_t bestSize = 0;
++    for (uint16_t i = 0; i < numStrikes; ++i) {
++        uint32_t rec = 6u + uint32_t(i) * 6u;
++        uint16_t strikeSize = 0;
++        uint32_t strikeOffset = 0;
++        if (!rd16(rec, &strikeSize) || !rd32(rec + 2, &strikeOffset)) {
++            return false;
++        }
++        if (strikeSize > bestSize && strikeOffset + 11 <= size) {
++            bestSize = strikeSize;
++            bestOffset = strikeOffset;
++        }
++    }
++    if (bestSize == 0) {
++        return false;
++    }
++    uint32_t glyphDataOffset = 0;
++    uint32_t glyphDataFormat = 0;
++    if (!rd32(bestOffset + 3, &glyphDataOffset) ||
++        !rd32(bestOffset + 7, &glyphDataFormat) || glyphDataFormat != 17) {
++        return false;
++    }
++    uint16_t numSmall = 0;
++    if (!rd16(glyphDataOffset, &numSmall)) {
++        return false;
++    }
++    // Big glyph offset table follows the small records; offsets are
++    // relative to glyphDataOffset.
++    uint32_t bigBase = glyphDataOffset + 2 + uint32_t(numSmall) * 6;
++    uint32_t start = 0, end = 0;
++    if (!rd32(bigBase + glyphID * 4, &start) || !rd32(bigBase + (glyphID + 1) * 4, &end)) {
++        return false;
++    }
++    if (start == 0 || end <= start || end - start > 4u * 1024u * 1024u) {
++        return false;
++    }
++    uint32_t dataOff = glyphDataOffset + start;
++    uint32_t dataLen = end - start;
++    if (dataOff > size || dataLen > size - dataOff) {
++        return false;
++    }
++    out->data = SkData::MakeWithCopy(base + dataOff, dataLen);
++    out->pixelsPerEm = bestSize;
++    return out->data != nullptr;
++}
++
+ static void check_png() {
+     SkASSERTF(SkCodecs::HasDecoder("png"),
+         "No PNG decoder registered. A call to SkCodecs::Register is necessary.");
+@@ -1726,45 +1808,62 @@ static void check_png() {
+ 
+ bool SkScalerContext_DW::generatePngMetrics(const SkGlyph& glyph, SkRect* bounds) {
+     IDWriteFontFace4* fontFace4 = this->getDWriteTypeface()->fDWriteFontFace4.get();
+-    if (!fontFace4) {
+-        return false;
+-    }
++    sk_sp<SkImage> image;
++    uint32_t pixelsPerEm = 0;
++    int originX = 0;
++    int originY = 0;
++    if (fontFace4) {
++        DWRITE_GLYPH_IMAGE_FORMATS imageFormats;
++        HRBM(fontFace4->GetGlyphImageFormats(glyph.getGlyphID(), 0, UINT32_MAX, &imageFormats),
++             "Cannot get glyph image formats.");
++        if (!(imageFormats & DWRITE_GLYPH_IMAGE_FORMATS_PNG)) {
++            return false;
++        }
+ 
+-    DWRITE_GLYPH_IMAGE_FORMATS imageFormats;
+-    HRBM(fontFace4->GetGlyphImageFormats(glyph.getGlyphID(), 0, UINT32_MAX, &imageFormats),
+-         "Cannot get glyph image formats.");
+-    if (!(imageFormats & DWRITE_GLYPH_IMAGE_FORMATS_PNG)) {
+-        return false;
++        DWRITE_GLYPH_IMAGE_DATA glyphData;
++        void* glyphDataContext;
++        HRBM(fontFace4->GetGlyphImageData(glyph.getGlyphID(),
++                                          fTextSizeRender,
++                                          DWRITE_GLYPH_IMAGE_FORMATS_PNG,
++                                          &glyphData,
++                                          &glyphDataContext),
++             "Glyph image data could not be acquired.");
++
++        Context* context = new Context(fontFace4, glyphDataContext);
++        sk_sp<SkData> data = SkData::MakeWithProc(glyphData.imageData,
++                                                  glyphData.imageDataSize,
++                                                  &ReleaseProc,
++                                                  context);
++        image = SkImages::DeferredFromEncodedData(std::move(data));
++        pixelsPerEm = glyphData.pixelsPerEm;
++        originX = glyphData.horizontalLeftOrigin.x;
++        originY = glyphData.horizontalLeftOrigin.y;
++    } else {
++        // [WIN7] No Face4: extract the CBDT PNG strike directly.
++        CBDTImage cbdtImage;
++        if (!GetCBDTImage(this->getDWriteTypeface()->fDWriteFontFace.get(),
++                          glyph.getGlyphID(), &cbdtImage)) {
++            return false;
++        }
++        image = SkImages::DeferredFromEncodedData(std::move(cbdtImage.data));
++        pixelsPerEm = cbdtImage.pixelsPerEm;
+     }
+-
+-    DWRITE_GLYPH_IMAGE_DATA glyphData;
+-    void* glyphDataContext;
+-    HRBM(fontFace4->GetGlyphImageData(glyph.getGlyphID(),
+-                                      fTextSizeRender,
+-                                      DWRITE_GLYPH_IMAGE_FORMATS_PNG,
+-                                      &glyphData,
+-                                      &glyphDataContext),
+-         "Glyph image data could not be acquired.");
+-
+-    Context* context = new Context(fontFace4, glyphDataContext);
+-    sk_sp<SkData> data = SkData::MakeWithProc(glyphData.imageData,
+-                                              glyphData.imageDataSize,
+-                                              &ReleaseProc,
+-                                              context);
+-
+-    sk_sp<SkImage> image = SkImages::DeferredFromEncodedData(std::move(data));
+     if (!image) {
+         check_png();
+         return false;
+     }
++    if (!fontFace4) {
++        // PNG strikes cover the em square; baseline sits at the bottom.
++        originY = image->height();
++    }
+ 
+     SkImageInfo info = image->imageInfo();
+     *bounds = SkRect::Make(info.bounds());
+ 
+     SkMatrix matrix = fSkXform;
+-    SkScalar scale = fTextSizeRender / glyphData.pixelsPerEm;
++    SkScalar scale = fTextSizeRender / pixelsPerEm;
+     matrix.preScale(scale, scale);
+-    matrix.preTranslate(-glyphData.horizontalLeftOrigin.x, -glyphData.horizontalLeftOrigin.y);
++    matrix.preTranslate(-originX, -originY);
+     if (this->isSubpixel()) {
+         matrix.postTranslate(SkFixedToScalar(glyph.getSubXFixed()),
+                              SkFixedToScalar(glyph.getSubYFixed()));
+@@ -2345,37 +2444,54 @@ bool SkScalerContext_DW::generateSVGImage(const SkGlyph& glyph, void* imageBuffe
+ 
+ bool SkScalerContext_DW::drawPngImage(const SkGlyph& glyph, SkCanvas& canvas) {
+     IDWriteFontFace4* fontFace4 = this->getDWriteTypeface()->fDWriteFontFace4.get();
+-    if (!fontFace4) {
+-        return false;
++    sk_sp<SkImage> image;
++    uint32_t pixelsPerEm = 0;
++    int originX = 0;
++    int originY = 0;
++    if (fontFace4) {
++        DWRITE_GLYPH_IMAGE_DATA glyphData;
++        void* glyphDataContext;
++        HRBM(fontFace4->GetGlyphImageData(glyph.getGlyphID(),
++                                          fTextSizeRender,
++                                          DWRITE_GLYPH_IMAGE_FORMATS_PNG,
++                                          &glyphData,
++                                          &glyphDataContext),
++             "Glyph image data could not be acquired.");
++        Context* context = new Context(fontFace4, glyphDataContext);
++        sk_sp<SkData> data = SkData::MakeWithProc(glyphData.imageData,
++                                                  glyphData.imageDataSize,
++                                                  &ReleaseProc,
++                                                  context);
++        image = SkImages::DeferredFromEncodedData(std::move(data));
++        pixelsPerEm = glyphData.pixelsPerEm;
++        originX = glyphData.horizontalLeftOrigin.x;
++        originY = glyphData.horizontalLeftOrigin.y;
++    } else {
++        // [WIN7] No Face4: extract the CBDT PNG strike directly.
++        CBDTImage cbdtImage;
++        if (!GetCBDTImage(this->getDWriteTypeface()->fDWriteFontFace.get(),
++                          glyph.getGlyphID(), &cbdtImage)) {
++            return false;
++        }
++        image = SkImages::DeferredFromEncodedData(std::move(cbdtImage.data));
++        pixelsPerEm = cbdtImage.pixelsPerEm;
+     }
+-
+-    DWRITE_GLYPH_IMAGE_DATA glyphData;
+-    void* glyphDataContext;
+-    HRBM(fontFace4->GetGlyphImageData(glyph.getGlyphID(),
+-                                      fTextSizeRender,
+-                                      DWRITE_GLYPH_IMAGE_FORMATS_PNG,
+-                                      &glyphData,
+-                                      &glyphDataContext),
+-         "Glyph image data could not be acquired.");
+-    Context* context = new Context(fontFace4, glyphDataContext);
+-    sk_sp<SkData> data = SkData::MakeWithProc(glyphData.imageData,
+-                                              glyphData.imageDataSize,
+-                                              &ReleaseProc,
+-                                              context);
+-    sk_sp<SkImage> image = SkImages::DeferredFromEncodedData(std::move(data));
+     if (!image) {
+         check_png();
+         return false;
+     }
++    if (!fontFace4) {
++        originY = image->height();
++    }
+ 
+     if (this->isSubpixel()) {
+         canvas.translate(SkFixedToScalar(glyph.getSubXFixed()),
+                          SkFixedToScalar(glyph.getSubYFixed()));
+     }
+     canvas.concat(fSkXform);
+-    SkScalar ratio = fTextSizeRender / glyphData.pixelsPerEm;
++    SkScalar ratio = fTextSizeRender / pixelsPerEm;
+     canvas.scale(ratio, ratio);
+-    canvas.translate(-glyphData.horizontalLeftOrigin.x, -glyphData.horizontalLeftOrigin.y);
++    canvas.translate(-originX, -originY);
+     canvas.drawImage(image, 0, 0);
+     return true;
+ }
